@@ -41,6 +41,54 @@ export default defineContentScript({
 
         return true; // Keep channel open for async response
       }
+
+      // Handle API fetch requests - bridge between popup and MAIN world
+      if (message.type === 'FETCH_API') {
+        const { requestId, url, options } = message;
+        console.log('[Math Academy Stats] Bridging fetch request:', url);
+
+        // Forward request to MAIN world script
+        window.postMessage({
+          type: 'FETCH_API_REQUEST',
+          requestId,
+          url,
+          options
+        }, '*');
+
+        // Listen for response from MAIN world script
+        const messageHandler = (event: MessageEvent) => {
+          if (event.source !== window) return;
+
+          if (event.data.type === 'FETCH_API_RESPONSE' && event.data.requestId === requestId) {
+            console.log('[Math Academy Stats] Got fetch response from MAIN world');
+            window.removeEventListener('message', messageHandler);
+
+            if (event.data.error) {
+              sendResponse({
+                error: event.data.error,
+                status: event.data.status
+              });
+            } else {
+              sendResponse({
+                data: event.data.data,
+                status: event.data.status
+              });
+            }
+          }
+        };
+
+        window.addEventListener('message', messageHandler);
+
+        // Set timeout for fetch (30 seconds should be enough for slow pages)
+        setTimeout(() => {
+          window.removeEventListener('message', messageHandler);
+          sendResponse({
+            error: 'Timeout waiting for API response'
+          });
+        }, 30000);
+
+        return true; // Keep channel open for async response
+      }
     });
   },
 });

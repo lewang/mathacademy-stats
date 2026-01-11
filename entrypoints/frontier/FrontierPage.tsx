@@ -18,11 +18,11 @@ function FrontierPage() {
         setError(null);
         setDebugInfo('Getting student and course IDs...');
 
-        // Get studentId, courseId, and hostname from the Math Academy page
-        const { studentId, courseId, hostname, error: idsError } = await getMathAcademyIds();
+        // Get studentId, courseId, hostname, and tabId from the Math Academy page
+        const { studentId, courseId, hostname, tabId, error: idsError } = await getMathAcademyIds();
 
-        console.log('[Frontier] Got IDs:', { studentId, courseId, hostname, error: idsError });
-        setDebugInfo(`IDs: studentId=${studentId}, courseId=${courseId}, hostname=${hostname}`);
+        console.log('[Frontier] Got IDs:', { studentId, courseId, hostname, tabId, error: idsError });
+        setDebugInfo(`IDs: studentId=${studentId}, courseId=${courseId}, hostname=${hostname}${tabId ? ' (container-aware)' : ''}`);
 
         if (idsError || !studentId || !courseId || !hostname) {
           throw new Error(
@@ -32,7 +32,7 @@ function FrontierPage() {
         }
 
         setDebugInfo(`Fetching knowledge graph from ${hostname}...`);
-        const data = await fetchFrontierTopics(courseId, studentId, hostname);
+        const data = await fetchFrontierTopics(courseId, studentId, hostname, tabId);
         console.log('[Frontier] Enriched topics:', data.length);
         setDebugInfo(`API returned ${data.length} frontier topics`);
         setTopics(data);

@@ -66,27 +66,52 @@ export function clearActivityCache(): void {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-// Detect the current Math Academy hostname from the active tab
-async function getMathAcademyHostname(): Promise<string> {
+// Get the active Math Academy tab info (hostname and tab ID)
+async function getMathAcademyTab(): Promise<{ hostname: string; tabId: number | null }> {
   try {
     const tabs = await browser.tabs.query({ active: true, currentWindow: true });
-    const currentUrl = tabs[0]?.url;
-    
-    if (currentUrl) {
+    const tab = tabs[0];
+    const currentUrl = tab?.url;
+
+    if (currentUrl && tab?.id) {
       const url = new URL(currentUrl);
       const hostname = url.hostname;
-      
+
       // Check if we're on mathacademy.com or www.mathacademy.com
       if (hostname === 'mathacademy.com' || hostname === 'www.mathacademy.com') {
-        return hostname;
+        return { hostname, tabId: tab.id };
       }
     }
   } catch (err) {
     console.warn('Failed to detect hostname from active tab:', err);
   }
-  
+
   // Default to mathacademy.com if detection fails
-  return 'mathacademy.com';
+  return { hostname: 'mathacademy.com', tabId: null };
+}
+
+// Generate a unique request ID
+let requestCounter = 0;
+function generateRequestId(): string {
+  return `req_${Date.now()}_${++requestCounter}`;
+}
+
+// Fetch via content script (works with container tabs)
+async function fetchViaContentScript(tabId: number, url: string): Promise<any> {
+  const requestId = generateRequestId();
+
+  const response = await browser.tabs.sendMessage(tabId, {
+    type: 'FETCH_API',
+    requestId,
+    url,
+    options: {}
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+
+  return response.data;
 }
 
 // Force the path to look like PST format with -0800 offset
@@ -133,26 +158,43 @@ function sortActivities(items: Activity[]): Activity[] {
   return items.sort((a, b) => bestTime(b) - bestTime(a));
 }
 
-async function fetchPage(baseUrl: string, cutoff: Date): Promise<Activity[]> {
+async function fetchPage(baseUrl: string, cutoff: Date, tabId: number | null): Promise<Activity[]> {
   const url = baseUrl + enc(cutoff);
   if (VERBOSE) console.log("GET", url);
-  
-  let response;
-  try {
-    response = await fetch(url, { credentials: "include" });
-  } catch (err) {
-    throw new Error(
-      `Failed to fetch: ${err instanceof Error ? err.message : String(err)}\n` +
-      `URL: ${url}\n` +
-      `This might be a network error, CORS issue, or missing host_permissions in the extension manifest.`
-    );
+
+  let data;
+
+  // Use content script for fetch if we have a tab ID (works with container tabs)
+  if (tabId !== null) {
+    try {
+      data = await fetchViaContentScript(tabId, url);
+    } catch (err) {
+      throw new Error(
+        `Failed to fetch via content script: ${err instanceof Error ? err.message : String(err)}\n` +
+        `URL: ${url}\n` +
+        `Make sure you're on a mathacademy.com page and logged in.`
+      );
+    }
+  } else {
+    // Fallback to direct fetch (won't work with container tabs)
+    let response;
+    try {
+      response = await fetch(url, { credentials: "include" });
+    } catch (err) {
+      throw new Error(
+        `Failed to fetch: ${err instanceof Error ? err.message : String(err)}\n` +
+        `URL: ${url}\n` +
+        `This might be a network error, CORS issue, or missing host_permissions in the extension manifest.`
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText} - URL: ${url}`);
+    }
+
+    data = await response.json();
   }
-  
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ${response.statusText} - URL: ${url}`);
-  }
-  
-  const data = await response.json();
+
   if (!Array.isArray(data)) {
     const dataType = data === null ? 'null' : typeof data;
     const dataPreview = JSON.stringify(data, null, 2).slice(0, 500);
@@ -162,19 +204,23 @@ async function fetchPage(baseUrl: string, cutoff: Date): Promise<Activity[]> {
       `Response preview: ${dataPreview}${dataPreview.length === 500 ? '...' : ''}`
     );
   }
-  
+
   return data;
 }
 
 export async function fetchAllActivities(
   onProgress?: (message: string) => void
 ): Promise<Activity[]> {
-  // Detect the current hostname and build the base URL
-  const hostname = await getMathAcademyHostname();
+  // Detect the current hostname and tab ID for content script messaging
+  const { hostname, tabId } = await getMathAcademyTab();
   const BASE_URL = `https://${hostname}/api/previous-tasks/`;
 
-  if (VERBOSE) console.log(`Using API base URL: ${BASE_URL}`);
-  onProgress?.(`Detected hostname: ${hostname}`);
+  if (VERBOSE) console.log(`Using API base URL: ${BASE_URL}, tabId: ${tabId}`);
+  onProgress?.(`Detected hostname: ${hostname}${tabId ? ' (container-aware)' : ' (fallback mode)'}`);
+
+  if (!tabId) {
+    onProgress?.('Warning: Could not get tab ID. Container tabs may not work correctly.');
+  }
 
   const cachedActivities = getCachedActivities();
   if (cachedActivities.length > 0) {
@@ -202,7 +248,7 @@ export async function fetchAllActivities(
   onProgress?.(`Starting fetch from ${cursor.toISOString()}...`);
 
   while (pages < MAX_PAGES) {
-    const page = await fetchPage(BASE_URL, cursor);
+    const page = await fetchPage(BASE_URL, cursor, tabId);
     if (VERBOSE) console.log(`Page ${pages + 1}: received ${page.length} items`);
     onProgress?.(`Page ${pages + 1}: received ${page.length} items. Total new: ${newActivities.length}`);
 

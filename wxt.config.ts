@@ -11,6 +11,13 @@ export default defineConfig({
     description: 'Analyze your Math Academy activity data with statistics, exports to JSON/CSV, and performance insights',
     permissions: ['storage', 'tabs', 'activeTab'],
     host_permissions: ['https://mathacademy.com/*', 'https://www.mathacademy.com/*'],
+    browser_specific_settings: {
+      gecko: {
+        data_collection_permissions: {
+          required: ['none'],
+        },
+      },
+    },
     content_scripts: [
       {
         matches: ['*://*.mathacademy.com/*', '*://mathacademy.com/*'],

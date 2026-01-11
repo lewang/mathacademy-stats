@@ -2,6 +2,7 @@ export interface MathAcademyIds {
   studentId: number | null;
   courseId: number | null;
   hostname: string | null;
+  tabId: number | null;  // Added for container-aware fetch
   error?: string;
 }
 
@@ -55,7 +56,7 @@ export async function getMathAcademyIds(): Promise<MathAcademyIds> {
           type: 'GET_MATH_ACADEMY_IDS'
         });
 
-        // If we got valid IDs, return them with the hostname
+        // If we got valid IDs, return them with the hostname and tabId
         if (response && (response.studentId || response.courseId)) {
           // Extract hostname from the tab URL
           const url = new URL(tab.url);
@@ -65,7 +66,8 @@ export async function getMathAcademyIds(): Promise<MathAcademyIds> {
             ...response,
             hostname: (hostname === 'mathacademy.com' || hostname === 'www.mathacademy.com')
               ? hostname
-              : 'mathacademy.com'
+              : 'mathacademy.com',
+            tabId: tab.id  // Include tabId for container-aware fetch
           };
         }
       } catch (err) {
@@ -90,6 +92,7 @@ export async function getMathAcademyIds(): Promise<MathAcademyIds> {
       studentId: null,
       courseId: null,
       hostname: null,
+      tabId: null,
       error: userMessage
     };
   }

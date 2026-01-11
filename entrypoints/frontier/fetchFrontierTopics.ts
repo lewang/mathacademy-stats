@@ -31,25 +31,58 @@ const isFrontier = (t: FrontierTopic): boolean => {
   return t?.frontier === 1 || t?.frontier === true || t?.frontier === "1";
 };
 
+// Generate a unique request ID
+let requestCounter = 0;
+function generateRequestId(): string {
+  return `frontier_${Date.now()}_${++requestCounter}`;
+}
+
+// Fetch via content script (works with container tabs)
+async function fetchViaContentScript(tabId: number, url: string): Promise<any> {
+  const requestId = generateRequestId();
+
+  const response = await browser.tabs.sendMessage(tabId, {
+    type: 'FETCH_API',
+    requestId,
+    url,
+    options: { headers: { accept: 'application/json' } }
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+
+  return response.data;
+}
+
 export async function fetchFrontierTopics(
   courseId: number,
   studentId: number,
-  hostname: string = 'mathacademy.com'
+  hostname: string = 'mathacademy.com',
+  tabId: number | null = null  // Added for container-aware fetch
 ): Promise<EnrichedFrontierTopic[]> {
   const endpoint = `https://${hostname}/api/courses/${courseId}/students/${studentId}/knowledge-graph`;
 
-  console.log('[Frontier] Fetching from:', endpoint);
+  console.log('[Frontier] Fetching from:', endpoint, tabId ? '(via content script)' : '(direct)');
 
-  const res = await fetch(endpoint, {
-    credentials: "include",
-    headers: { "accept": "application/json" }
-  });
+  let data: KnowledgeGraphResponse;
 
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText}`);
+  // Use content script for fetch if we have a tab ID (works with container tabs)
+  if (tabId !== null) {
+    data = await fetchViaContentScript(tabId, endpoint);
+  } else {
+    // Fallback to direct fetch (won't work with container tabs)
+    const res = await fetch(endpoint, {
+      credentials: "include",
+      headers: { "accept": "application/json" }
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+
+    data = await res.json();
   }
-
-  const data: KnowledgeGraphResponse = await res.json();
   const topicsObj = data?.topics || {};
   const topics = Object.values(topicsObj);
   const byId = new Map(topics.map(t => [Number(t.id), t]));
